@@ -1,0 +1,167 @@
+{
+  "name": "analysis n8n",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO kpi_history (\n    report_time,\n    total_revenue,\n    total_orders,\n    avg_order_value,\n    total_items_sold,\n    top_product,\n    top_region,\n    top_customer\n)\nSELECT\n    FORMAT(GETDATE(), 'yyyy-MM-dd HH:mm:ss'),\n    (SELECT SUM(revenue) FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)),\n    (SELECT COUNT(order_id) FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)),\n    (SELECT AVG(revenue) FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)),\n    (SELECT SUM(quantity) FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)),\n    (SELECT TOP 1 product_name\n     FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)\n     GROUP BY product_name\n     ORDER BY SUM(quantity) DESC),\n    (SELECT TOP 1 region\n     FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)\n     GROUP BY region\n     ORDER BY SUM(revenue) DESC),\n    (SELECT TOP 1 customer_name\n     FROM sales\n     WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)\n     GROUP BY customer_name\n     ORDER BY SUM(revenue) DESC);"
+      },
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        -32,
+        0
+      ],
+      "id": "2abbb962-97c4-4741-9b14-5b4d20e8c60c",
+      "name": "Microsoft SQL",
+      "credentials": {
+        "microsoftSql": {
+          "id": "jOCdRlp23mu4lT0h",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "binaryPropertyName": "data ",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        592,
+        0
+      ],
+      "id": "f7719e6d-4fec-47de-b5cb-e343d3ac0588",
+      "name": "Convert to File"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 10,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "2a704c3e-2ece-4183-a990-c8232de54bea",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM kpi_history\nORDER BY report_time DESC;"
+      },
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        0
+      ],
+      "id": "53d4a742-4bc3-4520-a334-d0f35f83b8b9",
+      "name": "Microsoft SQL1",
+      "credentials": {
+        "microsoftSql": {
+          "id": "jOCdRlp23mu4lT0h",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n    report_time,\n    total_revenue,\n    total_orders,\n    total_revenue - LAG(total_revenue) OVER (ORDER BY report_time) AS revenue_change,\n    total_orders - LAG(total_orders) OVER (ORDER BY report_time) AS orders_change\nFROM kpi_history\nORDER BY report_time DESC;"
+      },
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        384,
+        0
+      ],
+      "id": "58b99dd8-232b-4c40-a246-e750e93ca9f3",
+      "name": "Microsoft SQL2",
+      "credentials": {
+        "microsoftSql": {
+          "id": "jOCdRlp23mu4lT0h",
+          "name": "Microsoft SQL account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Microsoft SQL": {
+      "main": [
+        [
+          {
+            "node": "Microsoft SQL1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to File": {
+      "main": [
+        []
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Microsoft SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Microsoft SQL1": {
+      "main": [
+        [
+          {
+            "node": "Microsoft SQL2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Microsoft SQL2": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "4a6833a3-5b1d-4188-a3fd-7ca612090f5e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "324b5a69b36ba51bbf755a74f5b7dfd470e88ea616d360bfef4adbaef39725ed"
+  },
+  "id": "jgl7rX5o8pbsnnqf",
+  "tags": []
+}

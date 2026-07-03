@@ -1,0 +1,116 @@
+{
+  "name": "Live data",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    /* Total revenue generated */\n    (SELECT SUM(revenue) FROM sales) AS total_revenue,\n\n    /* Total number of orders */\n    (SELECT COUNT(order_id) FROM sales) AS total_orders,\n\n    /* Average order value */\n    (SELECT AVG(revenue) FROM sales) AS avg_order_value,\n\n    /* Total quantity of items sold */\n    (SELECT SUM(quantity) FROM sales) AS total_items_sold,\n\n    /* Product with highest quantity sold */\n    (SELECT TOP 1 product_name\n     FROM sales\n     GROUP BY product_name\n     ORDER BY SUM(quantity) DESC) AS top_product,\n\n    /* Region generating highest revenue */\n    (SELECT TOP 1 region\n     FROM sales\n     GROUP BY region\n     ORDER BY SUM(revenue) DESC) AS top_region,\n\n    /* Customer who spent the most */\n    (SELECT TOP 1 customer_name\n     FROM sales\n     GROUP BY customer_name\n     ORDER BY SUM(revenue) DESC) AS top_customer;"
+      },
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        0
+      ],
+      "id": "21d130b9-dbb4-4ded-9142-8a8f2b524723",
+      "name": "Microsoft SQL",
+      "credentials": {
+        "microsoftSql": {
+          "id": "jOCdRlp23mu4lT0h",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "path": "sales_kpis",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "74bfaeb5-0c45-42b3-b34c-1501eaab31d7",
+      "name": "Webhook",
+      "webhookId": "a9aea6ce-7fc0-4c9f-9121-524ed3bfe5d9"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Access-Control-Allow-Methods",
+                "value": "GET, POST, OPTIONS"
+              },
+              {
+                "name": " Access-Control-Allow-Headers",
+                "value": "Content-Type"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        416,
+        0
+      ],
+      "id": "ca754442-d24a-4d73-8f5b-6fd4ce07c891",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Microsoft SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Microsoft SQL": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "f7c749d1-5dac-4922-9e1c-e50f298935c0",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "324b5a69b36ba51bbf755a74f5b7dfd470e88ea616d360bfef4adbaef39725ed"
+  },
+  "id": "xKHA630y9BozE1W6",
+  "tags": []
+}

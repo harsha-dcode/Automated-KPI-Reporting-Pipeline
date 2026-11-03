@@ -1,202 +1,265 @@
 # Automated KPI Reporting Pipeline
 
-An end-to-end analytics automation project built using n8n, Microsoft SQL Server, JavaScript, SQL, and REST APIs.
+An end-to-end analytics automation pipeline built with **n8n**, **Microsoft SQL Server**,
+**JavaScript**, **SQL** and **REST APIs**.
 
-This project demonstrates how raw sales data can be automatically generated, processed into business KPIs, and exposed through a live API for downstream dashboards and applications.
+Three scheduled n8n workflows take raw sales transactions, turn them into business KPIs
+with day-over-day change tracking, and expose the result both as a scheduled CSV report
+and as a live JSON API that a dashboard can read.
+
+> **About the data:** the sales data in this project is **synthetic and self-generated**.
+> Workflow 1 is a JavaScript data generator I wrote to simulate a live retail transaction
+> feed, so the pipeline could be built and tested end to end. The KPI figures in this
+> repository are therefore a demonstration of the pipeline, not a business result.
 
 ---
 
-# Project Architecture
+## Architecture
 
 ```
-                Workflow 1
-        Sales Data Generator
-                │
-                ▼
-      Microsoft SQL Server
-                │
-                ▼
-        Workflow 2
- Automated KPI Reporting Pipeline
-                │
-                ▼
-         KPI History Table
-                │
-                ▼
-        Workflow 3
-        Live KPI REST API
-                │
-                ▼
-      JSON Response  Dashboard
+            +---------------------------+
+            |  01. Data Generator       |
+            |  Schedule Trigger         |
+            |  -> JavaScript Code node  |
+            +-------------+-------------+
+                          |
+                          v
+            +---------------------------+
+            |   Microsoft SQL Server    |
+            |---------------------------|
+            |   sales                   |
+            |   kpi_history             |
+            +----+-----------------+----+
+                 |                 |
+                 v                 v
+    +------------------------+  +------------------------+
+    | 02. KPI Reporting      |  | 03. Live KPI REST API  |
+    | daily 10:30            |  | GET /webhook/sales_kpis|
+    | SQL + LAG() trend      |  | SQL -> JSON response   |
+    +-----------+------------+  +-----------+------------+
+                |                           |
+                v                           v
+          CSV KPI report              Live dashboard
 ```
 
 ---
 
-# Project Modules
+## What each workflow does
 
-## 1. Sales Data Generator
-
-Generates synthetic sales transactions automatically and inserts them into Microsoft SQL Server using JavaScript.
-
-### Features
-
-- Scheduled execution
-- Random sales generation
-- SQL Server insertion
-- Automated transaction creation
+| # | Workflow | Trigger | Nodes | Output |
+|---|----------|---------|-------|--------|
+| 01 | Data Generator | Schedule, every minute | Schedule Trigger -> Code (JavaScript) -> Microsoft SQL | 10 synthetic orders inserted into `sales` per run |
+| 02 | Automated KPI Reporting | Schedule, daily 10:30 | Schedule Trigger -> 3x Microsoft SQL -> Convert to File | 8 KPIs written to `kpi_history`, trend report exported as CSV |
+| 03 | Live KPI REST API | Webhook, `GET /webhook/sales_kpis` | Webhook -> Microsoft SQL -> Respond to Webhook | Latest KPIs as a JSON response |
 
 ---
 
-## 2. Automated KPI Reporting
+## 01. Data Generator
 
-Calculates business KPIs from sales data, stores KPI history, compares current performance with previous executions using SQL Window Functions, and exports reports as CSV.
+A 38-line JavaScript Code node generates 10 sales transactions per execution, drawing
+randomly from 20 products, 20 customers and 5 regions, computing `revenue = quantity *
+price`, and inserting the rows into the SQL Server `sales` table.
 
-### KPIs Generated
+![Workflow](Workflows/01_Data_Generator/screenshots/data_generator_workflow.png)
 
-- Total Revenue
-- Total Orders
-- Average Order Value
-- Total Items Sold
-- Top Product
-- Top Region
-- Top Customer
-- Revenue Change
-- Order Change
+- Workflow: [`data_generator.json`](Workflows/01_Data_Generator/data_generator.json)
+- Details: [`01_Data_Generator/README.md`](Workflows/01_Data_Generator/README.md)
 
 ---
 
-## 3. Live KPI REST API
+## 02. Automated KPI Reporting
 
-Provides a REST API endpoint that returns the latest business KPIs in JSON format.
+Runs on a daily schedule and replaces what would otherwise be a manual SQL-and-Excel
+reporting job:
 
-Example Response
+1. Computes 8 KPIs from `sales` in a single `INSERT ... SELECT` using correlated
+   subqueries and `TOP 1 ... GROUP BY ... ORDER BY`, and stores the snapshot in
+   `kpi_history`.
+2. Reads the KPI history back.
+3. Calculates change against the previous snapshot with a SQL **window function**:
+
+```sql
+SELECT
+    report_time,
+    total_revenue,
+    total_orders,
+    total_revenue - LAG(total_revenue) OVER (ORDER BY report_time) AS revenue_change,
+    total_orders  - LAG(total_orders)  OVER (ORDER BY report_time) AS orders_change
+FROM kpi_history
+ORDER BY report_time DESC;
+```
+
+4. Exports the result as a CSV report.
+
+KPIs produced: Total Revenue, Total Orders, Average Order Value, Total Items Sold,
+Top Product, Top Region, Top Customer, Revenue Change, Orders Change.
+
+![Workflow](Workflows/02_Automated_KPI_Reporting/screenshots/01_workflow_overview.png)
+
+- Workflow: [`kpi_reporting_workflow.json`](Workflows/02_Automated_KPI_Reporting/kpi_reporting_workflow.json)
+- Sample output: [`sample_kpi_report.csv`](Workflows/02_Automated_KPI_Reporting/sample_kpi_report.csv)
+- Details: [`02_Automated_KPI_Reporting/README.md`](Workflows/02_Automated_KPI_Reporting/README.md)
+
+---
+
+## 03. Live KPI REST API
+
+Exposes the current KPIs over HTTP so a dashboard or another service can pull them
+without running a report. A single SQL statement returns one row of seven metrics, which
+is returned as JSON.
 
 ```json
 {
-  total_revenue 22140219,
-  total_orders 24640,
-  avg_order_value 898,
-  total_items_sold 73739,
-  top_product Shampoo,
-  top_region Central,
-  top_customer Anita
+  "total_revenue": 22140219,
+  "total_orders": 24640,
+  "avg_order_value": 898,
+  "total_items_sold": 73739,
+  "top_product": "Shampoo",
+  "top_region": "Central",
+  "top_customer": "Anita"
 }
 ```
 
----
+![Workflow](Workflows/03_Live_KPI_REST_API/screenshots/00_workflow_overview.png)
 
-# Technologies Used
-
-- n8n
-- Microsoft SQL Server
-- SQL
-- JavaScript
-- REST API
-- Webhooks
-- CSV Export
+- Workflow: [`live_kpi_api.json`](Workflows/03_Live_KPI_REST_API/live_kpi_api.json)
+- Sample response: [`sample_response.json`](Workflows/03_Live_KPI_REST_API/sample_response.json)
+- Details: [`03_Live_KPI_REST_API/README.md`](Workflows/03_Live_KPI_REST_API/README.md)
 
 ---
 
-# Project Structure
+## Setup
+
+**Prerequisites:** Node.js (LTS), Microsoft SQL Server, and a database you can write to.
+
+**1. Install and start n8n**
+
+```bash
+npm install -g n8n
+n8n start
+```
+
+The editor is then available at `http://localhost:5678`.
+
+**2. Create the tables**
+
+```sql
+CREATE TABLE sales (
+    order_id      BIGINT,
+    order_date    DATETIME,
+    customer_name VARCHAR(100),
+    product_name  VARCHAR(100),
+    quantity      INT,
+    price         INT,
+    revenue       INT,
+    region        VARCHAR(50)
+);
+
+CREATE TABLE kpi_history (
+    report_time      VARCHAR(30),
+    total_revenue    FLOAT,
+    total_orders     INT,
+    avg_order_value  FLOAT,
+    total_items_sold INT,
+    top_product      VARCHAR(100),
+    top_region       VARCHAR(50),
+    top_customer     VARCHAR(100)
+);
+```
+
+**3. Import the workflows**
+
+In the n8n editor, use *Import from File* for each of the three JSON files under
+`Workflows/`.
+
+**4. Add the SQL Server credential**
+
+Each workflow references an n8n credential named `Microsoft SQL account`. Create it in
+n8n under *Credentials -> Microsoft SQL* with your own server, database, user and
+password. No credentials are stored in this repository.
+
+**5. Activate**
+
+Activate workflows 01 and 02 to run on their schedules. Activate 03 to serve the API,
+then test it:
+
+```bash
+curl http://localhost:5678/webhook/sales_kpis
+```
+
+---
+
+## Repository structure
 
 ```
 Automated-KPI-Reporting-Pipeline
-│
-├── README.md
-│
-└── Workflows
-    │
-    ├── 01_Data_Generator
-    │      ├── data_generator.json
-    │      ├── sample_sales_data.csv
-    │      ├── README.md
-    │      └── screenshots
-    │
-    ├── 02_Automated_KPI_Reporting
-    │      ├── automated_kpi_reporting.json
-    │      ├── KPI_History_Sample_Cleaned.csv
-    │      ├── README.md
-    │      └── screenshots
-    │
-    └── 03_Live_KPI_API
-           ├── live_kpi_api.json
-           ├── sample_response.json
-           ├── README.md
-           └── screenshots
+|
+|-- README.md
+|-- Automated-KPI-Reporting-Pipeline.png
+|
+`-- Workflows
+    |
+    |-- 01_Data_Generator
+    |   |-- data_generator.json
+    |   |-- README.md
+    |   `-- screenshots/          (4 images)
+    |
+    |-- 02_Automated_KPI_Reporting
+    |   |-- kpi_reporting_workflow.json
+    |   |-- sample_kpi_report.csv
+    |   |-- README.md
+    |   `-- screenshots/          (3 images)
+    |
+    `-- 03_Live_KPI_REST_API
+        |-- live_kpi_api.json
+        |-- sample_response.json
+        |-- README.md
+        `-- screenshots/          (5 images)
 ```
 
 ---
 
-# Skills Demonstrated
+## Skills demonstrated
 
-### Data Engineering
+**Automation** — n8n workflow development, scheduled triggers, webhooks, REST API
+endpoints, multi-workflow pipeline design.
 
-- Data Pipeline Automation
-- ETL Workflow Design
-- Data Processing
-- Data Export
+**SQL** — aggregate functions (`SUM`, `COUNT`, `AVG`), correlated subqueries, `GROUP BY`,
+`TOP N`, `INSERT ... SELECT`, window functions (`LAG() OVER`), period-over-period change
+calculation.
 
-### SQL
+**JavaScript** — data generation inside an n8n Code node, array and object handling,
+randomised record construction, returning structured items to the next node.
 
-- Aggregations
-- GROUP BY
-- Window Functions
-- LAG()
-- Subqueries
-- KPI Calculations
+**Data engineering** — pipeline design, scheduled ETL, snapshot history tables for trend
+analysis, CSV export, serving analytics over an API rather than by manual report.
 
-### Automation
-
-- n8n Workflow Development
-- Scheduled Automation
-- Webhooks
-- REST APIs
-
-### Analytics
-
-- Business KPI Reporting
-- Revenue Analysis
-- Customer Analysis
-- Product Performance Analysis
-- Regional Performance Analysis
+**Analytics** — business KPI definition, revenue and order trend analysis, product,
+customer and regional performance ranking.
 
 ---
 
-# Workflow Overview
+## Limitations and next steps
 
- Workflow  Description 
------------------------
- Data Generator  Creates synthetic sales transactions 
- KPI Reporting  Calculates and exports business KPIs 
- Live KPI API  Exposes KPIs through a REST API 
+Stated plainly, because they are the honest boundaries of this build:
 
----
+- The source data is synthetic and generated by Workflow 1; the KPI values demonstrate
+  the pipeline, not real trading.
+- Workflow 1's one-minute schedule is a demo cadence for producing test data quickly, not
+  a production setting.
+- The REST API has no authentication; it is intended for a local or trusted network.
+- `kpi_history` stores one snapshot per run, so running the report repeatedly during
+  testing produces several snapshots on the same day.
 
-# Repository Contents
-
-Each workflow contains
-
-- n8n Workflow (.json)
-- Documentation
-- Screenshots
-- Sample Outputs
+Planned: authentication on the API, email and Slack delivery of the CSV report, Docker
+packaging, and a cloud deployment so the API is reachable without a local tunnel.
 
 ---
 
-# Future Improvements
+## Author
 
-- Power BI Dashboard Integration
-- Email Report Automation
-- Slack Notifications
-- Azure Deployment
-- Docker Containerization
-- Authentication for REST API
-- Historical Trend Dashboard
+**Sri Harsha Malla** — Data Analyst / Automation
 
----
+SQL | Power BI | n8n | Microsoft SQL Server | Python | REST APIs
 
-# Author
-
-Sri Harsha Malla
-
-Data Analyst  Automation Enthusiast  SQL  Power BI  n8n  Microsoft SQL Server  REST APIs
+[GitHub](https://github.com/harsha-dcode) | [LinkedIn](https://linkedin.com/in/sriharsha018)

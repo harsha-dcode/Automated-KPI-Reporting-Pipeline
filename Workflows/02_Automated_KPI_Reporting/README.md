@@ -1,173 +1,165 @@
-# Workflow 2 – Automated KPI Reporting
+# Workflow 2 — Automated KPI Reporting
 
-This workflow automatically calculates daily business KPIs from the sales database, stores KPI history, performs trend analysis, and exports the results as a CSV report.
+Calculates daily business KPIs from the sales database, stores each snapshot as history,
+compares the latest snapshot against the previous one using a SQL window function, and
+exports the result as a CSV report.
 
----
-
-# Objective
-
-Automate daily business reporting without manual SQL execution by generating KPI snapshots that can be used for business monitoring and dashboard reporting.
-
----
-
-# Workflow
-
-Schedule Trigger
-
-↓
-
-SQL Server (Calculate & Store KPIs)
-
-↓
-
-SQL Server (Retrieve KPI History)
-
-↓
-
-SQL Server (Trend Analysis using LAG())
-
-↓
-
-Convert to CSV
+This replaces a manual job: open SQL Server, run the KPI queries by hand, paste the
+results into a sheet, and compare against last time.
 
 ---
 
-# What this Workflow Does
+## Workflow
 
-The workflow executes on a schedule and performs the following tasks:
+```
+Schedule Trigger  (daily, 10:30)
+        |
+        v
+Microsoft SQL   ->  calculate 8 KPIs, INSERT into kpi_history
+        |
+        v
+Microsoft SQL1  ->  read kpi_history back
+        |
+        v
+Microsoft SQL2  ->  trend analysis with LAG() OVER
+        |
+        v
+Convert to File ->  CSV report
+```
 
-1. Calculates business KPIs from the `sales` table.
-2. Stores the KPI snapshot in the `kpi_history` table.
-3. Retrieves historical KPI records.
-4. Compares the latest KPI with the previous snapshot using SQL Window Functions (`LAG()`).
-5. Exports the final report as a CSV file.
-
----
-
-# KPIs Generated
-
-The workflow calculates:
-
-- Total Revenue
-- Total Orders
-- Average Order Value (AOV)
-- Total Items Sold
-- Top Selling Product
-- Top Revenue Region
-- Top Customer
-- Revenue Change Since Previous Snapshot
-- Orders Change Since Previous Snapshot
+![Workflow overview](screenshots/01_workflow_overview.png)
 
 ---
 
-# SQL Concepts Used
+## Trigger
 
-- Aggregate Functions
-  - SUM()
-  - COUNT()
-  - AVG()
-
-- Subqueries
-
-- GROUP BY
-
-- ORDER BY
-
-- TOP
-
-- Window Functions
-
-- LAG()
-
-- INSERT INTO
+Schedule Trigger, **daily at 10:30**.
 
 ---
 
-# Technologies Used
+## Step 1 — Calculate and store the KPI snapshot
 
-- n8n
-- Microsoft SQL Server
-- SQL
-- CSV Export
+A single `INSERT ... SELECT` computes all eight KPIs for the current day using correlated
+subqueries, and writes one row into `kpi_history`. The three "top" metrics each use
+`TOP 1 ... GROUP BY ... ORDER BY`:
+
+```sql
+(SELECT TOP 1 product_name
+ FROM sales
+ WHERE CAST(order_date AS DATE) = CAST(GETDATE() AS DATE)
+ GROUP BY product_name
+ ORDER BY SUM(quantity) DESC)
+```
+
+![KPI calculation query](screenshots/02_kpi_calculation_query.png)
 
 ---
 
-# Sample Output
+## Step 2 — Read the history
 
-The generated report contains:
+```sql
+SELECT *
+FROM kpi_history
+ORDER BY report_time DESC;
+```
+
+---
+
+## Step 3 — Trend analysis with a window function
+
+`LAG()` pulls the previous snapshot's value onto the current row, so the change can be
+computed without a self join:
+
+```sql
+SELECT
+    report_time,
+    total_revenue,
+    total_orders,
+    total_revenue - LAG(total_revenue) OVER (ORDER BY report_time) AS revenue_change,
+    total_orders  - LAG(total_orders)  OVER (ORDER BY report_time) AS orders_change
+FROM kpi_history
+ORDER BY report_time DESC;
+```
+
+The first row of the result has `NULL` change values, because there is no earlier
+snapshot to compare against. That is expected.
+
+---
+
+## Step 4 — Export
+
+The Convert to File node turns the query result into a CSV report.
+
+![Sample KPI report](screenshots/03_sample_kpi_report.png)
+
+---
+
+## KPIs produced
+
+| KPI | How it is calculated |
+|---|---|
+| Total Revenue | `SUM(revenue)` for the day |
+| Total Orders | `COUNT(order_id)` for the day |
+| Average Order Value | `AVG(revenue)` for the day |
+| Total Items Sold | `SUM(quantity)` for the day |
+| Top Product | highest `SUM(quantity)` |
+| Top Region | highest `SUM(revenue)` |
+| Top Customer | highest `SUM(revenue)` |
+| Revenue Change | `total_revenue - LAG(total_revenue)` |
+| Orders Change | `total_orders - LAG(total_orders)` |
+
+---
+
+## Sample output
+
+[`sample_kpi_report.csv`](sample_kpi_report.csv):
 
 | Column | Description |
-|---------|-------------|
-| report_time | Time when KPI snapshot was generated |
-| total_revenue | Revenue at execution time |
-| total_orders | Total orders |
-| revenue_change | Difference from previous KPI snapshot |
-| orders_change | Difference from previous KPI snapshot |
+|---|---|
+| `report_time` | when the snapshot was generated |
+| `total_revenue` | revenue at execution time |
+| `total_orders` | order count at execution time |
+| `revenue_change` | difference from the previous snapshot |
+| `orders_change` | difference from the previous snapshot |
 
 ---
 
-# Screenshots
+## SQL concepts used
 
-Screenshots of each workflow node are available in the **Screenshots/** folder.
-
-These include:
-
-- Schedule Trigger
-- KPI Calculation Query
-- KPI History Query
-- Trend Analysis Query
-- CSV Export Configuration
+`SUM` · `COUNT` · `AVG` · correlated subqueries · `GROUP BY` · `ORDER BY` · `TOP N` ·
+`INSERT ... SELECT` · `CAST` · `GETDATE()` · `FORMAT()` · window functions · `LAG() OVER`
 
 ---
 
-# Files Included
+## Files
 
 ```
-Workflow-2/
-
-├── analysis.n8n.json
-├── sample_output.csv
-├── analysis.md
-└── Screenshots/
+02_Automated_KPI_Reporting
+|-- kpi_reporting_workflow.json
+|-- sample_kpi_report.csv
+|-- README.md
+`-- screenshots
+    |-- 01_workflow_overview.png
+    |-- 02_kpi_calculation_query.png
+    `-- 03_sample_kpi_report.png
 ```
 
 ---
 
-# Business Use Cases
+## Notes on the numbers
 
-This workflow can be used for:
+The sales data is synthetic, generated by [Workflow 1](../01_Data_Generator/README.md).
+KPI values move sharply between snapshots because:
 
-- Daily Sales Reporting
-- Executive KPI Reporting
-- Business Performance Monitoring
-- Retail Analytics
-- Automated Operational Reports
-- Historical KPI Tracking
+- Workflow 1 keeps inserting new rows while testing.
+- The report was run several times a day during development, so there are multiple
+  snapshots per day rather than one.
 
----
-
-# Notes
-
-This project uses synthetic sales data generated by Workflow 1.
-
-KPI values may change significantly between executions because:
-
-- New sales records are generated automatically.
-- The workflow may be executed multiple times during testing.
-- Each execution stores a new KPI snapshot for historical comparison.
-
-These changes are expected and demonstrate how KPI trends evolve over time.
+These are properties of the test setup, not of a business. What the workflow demonstrates
+is the mechanism: snapshot, store, compare, export.
 
 ---
 
-# Skills Demonstrated
+## Technologies
 
-- Workflow Automation
-- SQL Server Integration
-- Business KPI Reporting
-- SQL Window Functions
-- Trend Analysis
-- Automated CSV Report Generation
-- n8n Workflow Development
-
----
+n8n · Microsoft SQL Server · SQL · CSV export
